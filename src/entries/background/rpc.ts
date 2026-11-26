@@ -1,6 +1,7 @@
-import { type Address, hexToNumber, isHex, numberToHex } from 'viem'
+import { type Address, numberToHex } from 'viem'
 
 import {
+  SwitchChainError,
   UnauthorizedProviderError,
   UnsupportedProviderMethodError,
 } from '~/errors'
@@ -303,14 +304,16 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         // A session is guaranteed here: the method is not open to any page.
         const param = (request.params as [{ chainId?: unknown }] | undefined)?.[0]
         const chainIdHex = param?.chainId
-        if (typeof chainIdHex !== 'string' || !isHex(chainIdHex))
+        if (typeof chainIdHex !== 'string' || !/^0x[0-9a-fA-F]+$/.test(chainIdHex))
           return rpcError(
             request,
             -32602,
             'Invalid chainId: expected a 0x-prefixed hex string',
           )
 
-        const chainId = hexToNumber(chainIdHex)
+        const chainId = Number(BigInt(chainIdHex))
+        if (!Number.isSafeInteger(chainId))
+          return rpcError(request, -32602, 'Invalid chainId: out of range')
         const { network, networks, switchNetwork } = networkStore.getState()
 
         // Already on this chain: nothing to do.
@@ -319,7 +322,7 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
 
         const target = networks.find((x) => x.chainId === chainId)
         if (!target)
-          return rpcError(request, 4902, `Unrecognized chain ID "${chainIdHex}".`)
+          return rpcError(request, SwitchChainError.code, `Unrecognized chain ID "${chainIdHex}".`)
 
         switchNetwork(target.rpcUrl)
         return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
