@@ -305,7 +305,7 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         const param = (request.params as [{ chainId?: unknown }] | undefined)?.[0]
         const chainIdHex = param?.chainId
         if (typeof chainIdHex !== 'string' || !/^0x[0-9a-fA-F]+$/.test(chainIdHex))
-          return rpcError(
+          return errorResponse(
             request,
             -32602,
             'Invalid chainId: expected a 0x-prefixed hex string',
@@ -313,7 +313,7 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
 
         const chainId = Number(BigInt(chainIdHex))
         if (!Number.isSafeInteger(chainId))
-          return rpcError(request, -32602, 'Invalid chainId: out of range')
+          return errorResponse(request, -32602, 'Invalid chainId: out of range')
         const { network, networks, switchNetwork } = networkStore.getState()
 
         // Already on this chain: nothing to do.
@@ -322,7 +322,7 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
 
         const target = networks.find((x) => x.chainId === chainId)
         if (!target)
-          return rpcError(request, SwitchChainError.code, `Unrecognized chain ID "${chainIdHex}".`)
+          return errorResponse(request, SwitchChainError.code, `Unrecognized chain ID "${chainIdHex}".`)
 
         switchNetwork(target.rpcUrl)
         return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
@@ -378,24 +378,20 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
   }
 }
 
-function unauthorized(request: RpcRequest) {
-  return {
-    id: request.id,
-    jsonrpc: '2.0',
-    error: {
-      code: UnauthorizedProviderError.code,
-      message:
-        'The requested account and/or method has not been authorized by the user.',
-    },
-  } as RpcResponse
-}
-
-function rpcError(request: RpcRequest, code: number, message: string) {
+function errorResponse(request: RpcRequest, code: number, message: string) {
   return {
     id: request.id,
     jsonrpc: '2.0',
     error: { code, message },
   } as RpcResponse
+}
+
+function unauthorized(request: RpcRequest) {
+  return errorResponse(
+    request,
+    UnauthorizedProviderError.code,
+    'The requested account and/or method has not been authorized by the user.',
+  )
 }
 
 function declinedResponse(
