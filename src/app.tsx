@@ -8,7 +8,6 @@ import {
     createMemoryRouter,
 } from 'react-router-dom'
 import { toast } from 'sonner'
-import { numberToHex } from 'viem'
 
 import { getTheme, setTheme } from '~/design-system'
 import '~/design-system/styles/fonts'
@@ -23,21 +22,16 @@ import { getPendingTransactionsQueryKey } from '~/hooks/usePendingTransactions'
 import { usePrevious } from '~/hooks/usePrevious'
 import { getTxpoolQueryKey } from '~/hooks/useTxpool'
 import { getMessenger } from '~/messengers'
-import {
-    accountsChangedEvent,
-    chainChangedEvent,
-} from '~/messengers/page-events'
+import { accountsChangedEvent } from '~/messengers/page-events'
 import { sendPageEvent } from '~/messengers/sendPageEvent'
 import { QueryClientProvider, queryClient } from '~/react-query'
 import { sameAddresses } from '~/utils/accounts'
 import { getClient } from '~/viem'
 import {
     type AccountState,
-    type NetworkState,
     networkStore,
     syncStores,
     useAccountStore,
-    useNetworkStore,
     useSessionsStore,
 } from '~/zustand'
 
@@ -181,7 +175,6 @@ export function init({ type = 'standalone' }: { type?: AppMeta['type'] } = {}) {
         <AppMetaContext.Provider value={{ type }}>
             <QueryClientProvider>
                 <AccountsChangedEmitter />
-                <NetworkChangedEmitter />
                 <SyncBlockNumber />
                 <SyncJsonRpcAccounts />
                 <SyncNetwork />
@@ -224,26 +217,6 @@ function AccountsChangedEmitter() {
 
         prevAccounts.current = accounts_
     }, [account])
-
-    return null
-}
-
-/** Emits EIP-1193 `chainChanged` Event, to each connected site's pages. */
-function NetworkChangedEmitter() {
-    const { network } = useNetworkStore()
-    const { sessions } = useSessionsStore()
-
-    const prevNetwork = useRef<NetworkState['network']>()
-    useEffect(() => {
-        if (!network.chainId) return
-
-        if (prevNetwork.current && prevNetwork.current.chainId !== network.chainId)
-            void sendPageEvent(
-                chainChangedEvent(numberToHex(network.chainId), sessions),
-            )
-
-        prevNetwork.current = network
-    }, [network])
 
     return null
 }

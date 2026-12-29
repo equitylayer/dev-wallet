@@ -1,11 +1,12 @@
 import { type Address, numberToHex } from 'viem'
 
 import {
+  SwitchChainError,
   UnauthorizedProviderError,
   UnsupportedProviderMethodError,
 } from '~/errors'
 import { type Messenger, getMessenger } from '~/messengers'
-import { connectEvent } from '~/messengers/page-events'
+import { chainChangedEvent, connectEvent } from '~/messengers/page-events'
 import { sendPageEvent } from '~/messengers/sendPageEvent'
 import type { Schema } from '~/messengers/schema'
 import { isPageSender } from '~/messengers/transports/guards'
@@ -71,6 +72,19 @@ function nextRequestId(): number {
 }
 
 export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
+  // `chainChanged` comes from the background, so a dApp hears of a switch
+  // even while the side panel is closed. Compared by chain id, not rpcUrl:
+  // two networks can share one.
+  networkStore.subscribe((state, prev) => {
+    if (state.network.chainId === prev.network.chainId) return
+    void sendPageEvent(
+      chainChangedEvent(
+        numberToHex(state.network.chainId),
+        sessionsStore.getState().sessions,
+      ),
+    )
+  })
+
   // Only extension pages may use the wallet channel: what comes on it comes
   // from DevWallet's own screens.
   const fromWallet = messenger.connection === 'background:wallet'
@@ -299,6 +313,34 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         } as RpcResponse
       }
 
+      if (request.method === 'wallet_switchEthereumChain') {
+        // A session is guaranteed here: the method is not open to any page.
+        const param = (request.params as [{ chainId?: unknown }] | undefined)?.[0]
+        const chainIdHex = param?.chainId
+        if (typeof chainIdHex !== 'string' || !/^0x[0-9a-fA-F]+$/.test(chainIdHex))
+          return errorResponse(
+            request,
+            -32602,
+            'Invalid chainId: expected a 0x-prefixed hex string',
+          )
+
+        const chainId = Number(BigInt(chainIdHex))
+        if (!Number.isSafeInteger(chainId))
+          return errorResponse(request, -32602, 'Invalid chainId: out of range')
+        const { network, networks, switchNetwork } = networkStore.getState()
+
+        // Already on this chain: nothing to do.
+        if (network.chainId === chainId)
+          return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
+
+        const target = networks.find((x) => x.chainId === chainId)
+        if (!target)
+          return errorResponse(request, SwitchChainError.code, `Unrecognized chain ID "${chainIdHex}".`)
+
+        switchNetwork(target.rpcUrl)
+        return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
+      }
+
       if (request.method === 'wallet_requestPermissions') {
         assertEthAccountsRequest(request.params)
 
@@ -349,16 +391,20 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
   }
 }
 
-function unauthorized(request: RpcRequest) {
+function errorResponse(request: RpcRequest, code: number, message: string) {
   return {
     id: request.id,
     jsonrpc: '2.0',
-    error: {
-      code: UnauthorizedProviderError.code,
-      message:
-        'The requested account and/or method has not been authorized by the user.',
-    },
+    error: { code, message },
   } as RpcResponse
+}
+
+function unauthorized(request: RpcRequest) {
+  return errorResponse(
+    request,
+    UnauthorizedProviderError.code,
+    'The requested account and/or method has not been authorized by the user.',
+  )
 }
 
 function declinedResponse(
