@@ -2,6 +2,7 @@ import { batchQueueStore, syncStores } from '~/zustand'
 
 import { getMessenger } from '../../messengers'
 import { setupBatchQueue } from './batch-queue'
+import { setupChainChanged } from './chain-changed'
 import { handleCommands } from './commands'
 import { setupContextMenu } from './context-menu'
 import { setupInpage } from './inpage'
@@ -25,6 +26,7 @@ setupInpage()
 setupPendingRequests()
 setupRpcHandler({ messenger: inpageMessenger })
 setupRpcHandler({ messenger: walletMessenger })
+void setupChainChanged()
 setupSmartHandlers()
 setupBatchQueue()
 setupWalletSidebarHandler()

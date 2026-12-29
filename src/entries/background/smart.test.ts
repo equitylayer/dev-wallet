@@ -94,10 +94,21 @@ function observable<T>(initial: T) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
+    /** Returns a function that drops the listeners added from now on. */
+    mark() {
+      const before = new Set(listeners)
+      return () => {
+        for (const listener of [...listeners])
+          if (!before.has(listener)) listeners.delete(listener)
+      }
+    },
   }
 }
 const batchQueue = observable<{ queue: BatchQueue | null }>({ queue: null })
-const network = observable({ network: { rpcUrl: '' }, onboarded: true })
+const network = observable<{
+  network: { rpcUrl: string; chainId?: number }
+  onboarded: boolean
+}>({ network: { rpcUrl: '' }, onboarded: true })
 let connectedHosts: Set<string> | null = null
 const pendingRequests: (RpcRequest & {
   sender?: { tab?: { id?: number } }
@@ -156,6 +167,7 @@ mock.module('~/zustand', () => ({
           : undefined,
       addSession: ({ session }: { session: { host: string } }) =>
         void connectedHosts?.add(session.host),
+      sessions: [...(connectedHosts ?? [])].map((host) => ({ host })),
     }),
   },
   pendingRequestsStore: {
@@ -200,6 +212,7 @@ const { requestUserDecision, setupPendingRequests } = await import(
   './pending-requests'
 )
 const { setupRpcHandler } = await import('./rpc')
+const { setupChainChanged } = await import('./chain-changed')
 const { setupWalletSidebarHandler } = await import('./wallet-sidebar')
 setupSmartHandlers()
 setupBatchQueue()
@@ -2282,5 +2295,106 @@ describe('wallet UI messages', () => {
       changed: true,
     })
     expect(await node.getCode(smart)).toBe('0x')
+  })
+})
+
+// The rpc handler is set up twice above, as the background does for its two
+// channels: what follows also checks that it sends no event of its own.
+describe('chainChanged', () => {
+  const events: { chainId: string; hosts: string[] }[] = []
+  let dropListeners = () => {}
+  beforeEach(() => {
+    dropListeners = network.mark()
+    connectedHosts = new Set(['dapp.test', 'other.test'])
+    ;(globalThis as { chrome?: unknown }).chrome = {
+      tabs: {
+        query: async () => [{ id: 1 }],
+        sendMessage: async (_tab: number, message: any) => {
+          const { topic, payload, hosts } = message.event
+          expect(topic).toBe('chainChanged')
+          events.push({ chainId: payload.chainId, hosts })
+        },
+      },
+    }
+  })
+  afterEach(() => {
+    dropListeners()
+    network.set({ network: { rpcUrl }, onboarded: true })
+    events.length = 0
+    hydration.done = true
+    connectedHosts = null
+    delete (globalThis as { chrome?: unknown }).chrome
+  })
+
+  /** The active network becomes the one at `url`, on `chainId` (-1: unknown). */
+  const go = (url: string, chainId: number) =>
+    network.set({ network: { rpcUrl: url, chainId }, onboarded: true })
+  /** The chain ids sent so far. */
+  async function sentChains() {
+    await Bun.sleep(5)
+    return events.map((event) => event.chainId)
+  }
+
+  test('a switch is sent once, to every connected site', async () => {
+    go('http://a', 31337)
+    await setupChainChanged()
+    await sentChains()
+    events.length = 0
+    go('http://b', 1)
+    await sentChains()
+    expect(events).toEqual([
+      { chainId: '0x1', hosts: ['dapp.test', 'other.test'] },
+    ])
+  })
+
+  test('a network on the same chain is no change', async () => {
+    go('http://a', 31337)
+    await setupChainChanged()
+    await sentChains()
+    events.length = 0
+    go('http://b', 31337)
+    expect(await sentChains()).toEqual([])
+  })
+
+  // A listener that throws stops the store from loading, and every request
+  // waits for it to load.
+  test('a network whose chain is unknown neither throws nor is sent', async () => {
+    go('http://a', 31337)
+    await setupChainChanged()
+    await sentChains()
+    events.length = 0
+    expect(() => go('http://offline', -1)).not.toThrow()
+    expect(await sentChains()).toEqual([])
+  })
+
+  test('an unknown chain is sent once it is known', async () => {
+    go('http://a', 31337)
+    await setupChainChanged()
+    await sentChains()
+    events.length = 0
+    go('http://b', -1)
+    go('http://b', 1)
+    expect(await sentChains()).toEqual(['0x1'])
+  })
+
+  test('coming back to the same chain through an unknown one is no change', async () => {
+    go('http://a', 31337)
+    await setupChainChanged()
+    await sentChains()
+    events.length = 0
+    go('http://b', -1)
+    go('http://a', 31337)
+    expect(await sentChains()).toEqual([])
+  })
+
+  test('a worker that starts sends nothing for the network it loads', async () => {
+    hydration.done = false
+    const ready = setupChainChanged()
+    go('http://a', 31337)
+    finishHydration()
+    await ready
+    expect(await sentChains()).toEqual([])
+    go('http://b', 1)
+    expect(await sentChains()).toEqual(['0x1'])
   })
 })
