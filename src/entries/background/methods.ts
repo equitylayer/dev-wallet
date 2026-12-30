@@ -128,6 +128,7 @@ const SIDEBAR_METHODS = [
   'eth_requestAccounts',
   'wallet_requestPermissions',
   'wallet_showCallsStatus',
+  'wallet_switchEthereumChain',
 ] as const
 
 type ApprovalSettings = {

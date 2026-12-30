@@ -109,6 +109,8 @@ const network = observable<{
   network: { rpcUrl: string; chainId?: number }
   onboarded: boolean
 }>({ network: { rpcUrl: '' }, onboarded: true })
+/** The networks the wallet knows, for a site's switch. */
+let networks: { rpcUrl: string; chainId: number }[] = []
 let connectedHosts: Set<string> | null = null
 const pendingRequests: (RpcRequest & {
   sender?: { tab?: { id?: number } }
@@ -155,7 +157,15 @@ mock.module('~/zustand', () => ({
   networkStore: {
     persist,
     subscribe: network.subscribe,
-    getState: network.get,
+    getState: () => ({
+      ...network.get(),
+      networks,
+      switchNetwork: (rpcUrl: string) =>
+        network.set({
+          ...network.get(),
+          network: networks.find((n) => n.rpcUrl === rpcUrl) ?? { rpcUrl },
+        }),
+    }),
   },
   // Every site is connected, unless a test names the connected hosts.
   sessionsStore: {
@@ -863,7 +873,7 @@ describe('batch queue', () => {
   ): Promise<Decision> => ({ status: 'batched', ...(await batch(request)) })
   /** The real approval: the test decides with `pendingRequest` messages. */
   const viaApproval = (request: RpcRequest, options: { batch: Batcher }) =>
-    requestUserDecision(request, options)
+    requestUserDecision(request, { ...options, rpcUrl })
   const pendingWith = (id: number) => pendingRequests.find((r) => r.id === id)
 
   async function until(condition: () => boolean, what: string) {
@@ -1094,14 +1104,6 @@ describe('batch queue', () => {
       },
       new RegExp(`already open for ${upgradable}`),
     ],
-    [
-      'a network no longer active',
-      () => {
-        network.set({ network: { rpcUrl: OFF }, onboarded: true })
-        return { from: smart, ...transfer }
-      },
-      /active network/,
-    ],
   ])('"Add to batch" with %s is refused, and the request stays pending', async (_, tx, reason) => {
     const request = sendTransactionRequest(tx())
     const outcome = handleSend({ rpcUrl, request, ask: viaApproval })
@@ -1116,6 +1118,19 @@ describe('batch queue', () => {
     // Still the user's to decide.
     await call('pendingRequest', { request, status: 'rejected' })
     expect(await codeOf(outcome)).toMatchObject({ code: 4001 })
+    expect(pendingRequests).toHaveLength(0)
+    expect(await node.getBalance(X)).toBe(0n)
+  })
+
+  test('a send on a network no longer active is 4001, and never waits for approval', async () => {
+    network.set({ network: { rpcUrl: OFF }, onboarded: true })
+    const request = sendTransactionRequest({ from: smart, ...transfer })
+    expect(
+      await codeOf(handleSend({ rpcUrl, request, ask: viaApproval })),
+    ).toMatchObject({
+      code: 4001,
+      message: 'The network changed while the request waited for approval.',
+    })
     expect(pendingRequests).toHaveLength(0)
     expect(await node.getBalance(X)).toBe(0n)
   })
@@ -1744,6 +1759,128 @@ describe('page requests', () => {
         status: 'rejected',
       })
       expect(await answer).toMatchObject({ error: { code: 4001 } })
+    })
+  })
+
+  // The approval previews on the active network, but what it approves goes to
+  // the network the request started on: they must be the same.
+  test.each([
+    ['personal_sign', () => ['0x68656c6c6f', smart]],
+    [
+      'wallet_sendCalls',
+      () => [{ version: '2.0.0', chainId: '0x7a69', from: smart, calls: [transfer] }],
+    ],
+  ] as [string, () => unknown[]][])(
+    '%s whose network changes before its approval opens is 4001, and never shown',
+    async (method, params) => {
+      const shown: unknown[] = []
+      const push = spyOn(pendingRequests, 'push').mockImplementation(
+        (...requests) => shown.push(...requests),
+      )
+      // The network changes while the request still talks to its node.
+      const realFetch = globalThis.fetch
+      const fetches = spyOn(globalThis, 'fetch').mockImplementation(((
+        ...args: Parameters<typeof fetch>
+      ) => {
+        network.set({ network: { rpcUrl: 'http://127.0.0.1:1' }, onboarded: true })
+        return realFetch(...args)
+      }) as typeof fetch)
+      try {
+        const answer = ask(method, params(), top('dapp.test'))
+        expect(
+          await Promise.race([answer, Bun.sleep(3000).then(() => 'no answer')]),
+        ).toMatchObject({ id: 1, error: { code: 4001 } })
+      } finally {
+        fetches.mockRestore()
+        push.mockRestore()
+      }
+      expect(shown).toEqual([])
+      expect(await node.getBalance(X)).toBe(0n)
+    },
+  )
+
+  describe('wallet_switchEthereumChain', () => {
+    const OTHER = { rpcUrl: 'http://other', chainId: 1 }
+    beforeEach(() => {
+      const home = { rpcUrl, chainId: 31337 }
+      networks = [home, OTHER]
+      network.set({ network: home, onboarded: true })
+    })
+    afterEach(() => {
+      networks = []
+      delete settings.bypassSignatureAuth
+      delete settings.bypassTransactionAuth
+      delete settings.bypassConnectAuth
+    })
+
+    const switchTo = (chainId?: unknown, host = 'dapp.test') =>
+      ask('wallet_switchEthereumChain', [{ chainId }], top(host))
+    const active = () => network.get().network.rpcUrl
+    /** The switch once it asks; fails if it answers without asking. */
+    async function asking(chainId: string) {
+      const answer = switchTo(chainId)
+      await Promise.race([
+        answer.then((r) => {
+          throw new Error(`answered without asking: ${JSON.stringify(r)}`)
+        }),
+        (async () => {
+          while (pendingRequests.length === 0) await Bun.sleep(5)
+        })(),
+      ])
+      expect(pendingRequests.map((r) => r.method)).toEqual([
+        'wallet_switchEthereumChain',
+      ])
+      return {
+        answer,
+        decide: (status: string) =>
+          handlers.get('pendingRequest')?.({ request: pendingRequests[0], status }),
+      }
+    }
+
+    test('switches only once the user approves', async () => {
+      const { answer, decide } = await asking('0x1')
+      expect(active()).toBe(rpcUrl)
+      await decide('approved')
+      expect(await answer).toEqual({ id: 1, jsonrpc: '2.0', result: null })
+      expect(active()).toBe(OTHER.rpcUrl)
+      expect(pendingRequests).toHaveLength(0)
+    })
+
+    test('rejected, it is 4001 and the network stays', async () => {
+      const { answer, decide } = await asking('0x1')
+      await decide('rejected')
+      expect(await answer).toMatchObject({ id: 1, error: { code: 4001 } })
+      expect(active()).toBe(rpcUrl)
+    })
+
+    test('no bypass skips asking', async () => {
+      settings.bypassSignatureAuth = true
+      settings.bypassTransactionAuth = true
+      settings.bypassConnectAuth = true
+      const { answer, decide } = await asking('0x1')
+      expect(active()).toBe(rpcUrl)
+      await decide('rejected')
+      await answer
+    })
+
+    test('a network removed while it asks is 4902', async () => {
+      const { answer, decide } = await asking('0x1')
+      networks = networks.filter((n) => n !== OTHER)
+      await decide('approved')
+      expect(await answer).toMatchObject({ error: { code: 4902 } })
+      expect(active()).toBe(rpcUrl)
+    })
+
+    test('nothing to ask: already there, unknown, malformed or not connected', async () => {
+      expect(await switchTo('0x7a69')).toEqual({ id: 1, jsonrpc: '2.0', result: null })
+      expect(await switchTo('0x5')).toMatchObject({ error: { code: 4902 } })
+      for (const bad of [undefined, 1, '1', '0x', '0xzz', `0x${'f'.repeat(64)}`])
+        expect(await switchTo(bad)).toMatchObject({ error: { code: -32602 } })
+      expect(await switchTo('0x1', 'evil.test')).toMatchObject({
+        error: { code: 4100 },
+      })
+      expect(pendingRequests).toHaveLength(0)
+      expect(active()).toBe(rpcUrl)
     })
   })
 

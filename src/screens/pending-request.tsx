@@ -17,6 +17,7 @@ import { type RpcCall, toRpcCall } from '~/smart/types'
 import { defaultAccount } from '~/utils/accounts'
 import { asSent } from '~/utils/asSent'
 import { normalizeHost } from '~/utils/host'
+import { networkOnChain } from '~/utils/networks'
 import {
   canonicalParams,
   payloadBytes,
@@ -26,6 +27,7 @@ import {
 import type { RpcTransaction } from '~/utils/transactionForm'
 import { parseTypedData, typedDataNotice } from '~/utils/typedData'
 import { useAccountStore, useNetworkStore } from '~/zustand'
+import type { Network } from '~/zustand/network'
 import type { PendingRequest } from '~/zustand/pending-requests'
 
 type ExtractRequest<Method extends string> = Extract<
@@ -49,6 +51,8 @@ export default function PendingRequest_({
       return <SignTypedDataRequest request={request} />
     case 'eth_requestAccounts':
       return <RequestAccounts request={request} />
+    case 'wallet_switchEthereumChain':
+      return <SwitchNetworkRequest request={request} />
   }
   return null
 }
@@ -357,6 +361,79 @@ function RequestAccounts({
             Once connected, it can see your account addresses and balances,
             and ask you to approve transactions and signatures.
           </Text>
+        </Box>
+      </Box>
+    </ApprovalFrame>
+  )
+}
+
+////////////////////////////////////////////////////////////////////////
+// Network
+
+/** A network as the switch names it: its name, chain id and RPC URL. */
+function NetworkLine({ label, network }: { label: string; network: Network }) {
+  return (
+    <Box>
+      <Text color="text/tertiary" size="11px">
+        {label}
+      </Text>
+      <Box paddingTop="8px">
+        <Text size="13px" weight="medium">
+          {network.name || 'Unnamed network'}
+        </Text>
+      </Box>
+      <Box paddingTop="6px">
+        <Text color="text/secondary" family="mono" size="12px" wrap="anywhere">
+          {/* A network whose node hasn't answered has no known chain (-1). */}
+          {network.chainId > 0 && `${network.chainId} · `}
+          {network.rpcUrl}
+        </Text>
+      </Box>
+    </Box>
+  )
+}
+
+/**
+ * `wallet_switchEthereumChain`: the network is every site's and the wallet's
+ * own, so this always asks. It shows the network the background would switch
+ * to (`networkOnChain`), RPC URL included: several can share a chain.
+ */
+function SwitchNetworkRequest({
+  request,
+}: { request: ExtractRequest<'wallet_switchEthereumChain'> }) {
+  const { network, networks } = useNetworkStore()
+  const host = originOf(request)
+  const target = networkOnChain(networks, Number(request.params[0].chainId))
+  return (
+    <ApprovalFrame
+      title="Switch network"
+      subtitle={host}
+      footer={<DecisionActions request={request} approve="Switch" />}
+    >
+      <Box className={styles.block}>
+        <Text color="text/secondary" size="14px">
+          <Text color="text" weight="medium">
+            {host ?? 'This site'}
+          </Text>{' '}
+          wants DevWallet to use another network.
+        </Text>
+        <Box paddingTop="12px">
+          <Text color="text/secondary" size="14px">
+            It changes for every connected site. Sends and signatures waiting
+            for approval, and an open batch, will close.
+          </Text>
+        </Box>
+      </Box>
+      <Box className={styles.block}>
+        <NetworkLine label="From" network={network} />
+        <Box paddingTop="16px">
+          {target ? (
+            <NetworkLine label="To" network={target} />
+          ) : (
+            <Text color="text/secondary" size="12px">
+              DevWallet no longer has a network on this chain.
+            </Text>
+          )}
         </Box>
       </Box>
     </ApprovalFrame>

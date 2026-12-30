@@ -207,6 +207,7 @@ DevWallet treats every web page as a site, and each frame as its own site: a con
 
 - **A site that isn't connected** can only read the chain and connect. It gets answers to the node's reads (`eth_chainId`, `eth_blockNumber`, `eth_call`, `eth_estimateGas`, the `eth_get*` methods, fees, logs and log filters), to `eth_requestAccounts` and `wallet_requestPermissions`, and to `eth_accounts` and `wallet_getPermissions`, which are empty until it connects. Anything else gets `4100`: signing and sending, the node's cheat methods (`anvil_*`, `hardhat_*`, `evm_*`), raw sends, and the EIP-5792 methods. The side panel opens for its requests only to connect, so it can't tell what your settings are.
 - **A connected site** asks you to approve its sends and signatures, and can use the node's cheat methods and `eth_sendRawTransaction` as before.
+- **A site that asks to switch networks** (`wallet_switchEthereumChain`) always waits for your approval, whatever is bypassed: the network is shared by every site and by DevWallet itself. It gets `4902` for a chain DevWallet has no network for. If several networks share the chain, it is the first one; the approval shows its RPC URL.
 - **Bypass Signature Authorization** and **Bypass Transaction Authorization** skip asking you, not connecting: a site that isn't connected still gets `4100`.
 - **Methods the node would sign or send without an approval screen** get `4200` from a connected site unless their bypass is on: `eth_signTransaction`, `eth_sendTransactionSync` and `eth_sendUnsignedTransaction` need **Bypass Transaction Authorization**, and `eth_signTypedData` and `eth_signTypedData_v3` need **Bypass Signature Authorization**. Your own screens in DevWallet can still use them.
 - **A send that names no `from`** goes from the active account, the first one `eth_accounts` returns, never from the node's default account.
@@ -277,7 +278,7 @@ These are the EIP-5792 errors a dApp can get. Other methods can also return `420
 
 | Code | When |
 |---|---|
-| `4001` | You rejected the request, or it waited 5 minutes for approval. A send or signature waiting for approval also gets it when you switch networks, and a request waiting in the batch queue when the batch is discarded, the request is removed, or the network changes. |
+| `4001` | You rejected the request, or it waited 5 minutes for approval. A send or signature also gets it when the network changes before you approve it, and a request waiting in the batch queue when the batch is discarded, the request is removed, or the network changes. |
 | `4100` | The site isn't connected. Or `from`, or the account `wallet_getCapabilities` is asked about, isn't one of the wallet's accounts. |
 | `5700` | A required capability, which the wallet doesn't support. |
 | `5710` | `wallet_sendCalls` with a `chainId` that is not the wallet's chain. (`wallet_getCapabilities` returns `{}` for it.) |
