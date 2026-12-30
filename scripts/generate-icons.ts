@@ -37,7 +37,6 @@ async function run() {
           .png({ compressionLevel: 9, adaptiveFiltering: true })
           .toBuffer()
         await writeFile(outPath, png)
-        // eslint-disable-next-line no-console
         console.log(`Wrote ${file}`)
       }),
     ),
@@ -45,7 +44,6 @@ async function run() {
 }
 
 run().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error('Failed to generate icons', err)
   process.exit(1)
 })

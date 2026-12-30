@@ -175,7 +175,7 @@ Unit tests run on [Bun's test runner](https://bun.sh/docs/cli/test). Type-checki
 ```bash
 bun run test       # unit tests
 bun run typecheck  # tsc --noEmit
-bun run lint       # eslint src/
+bun run lint       # oxlint src/
 ```
 
 The smart-account tests start their own Anvil, so they need [Foundry](https://book.getfoundry.sh/) installed. One test checks the Hardhat support in `src/smart/node.test.ts`. It is skipped unless `HARDHAT_RPC_URL` points at a running Hardhat 3 node:
