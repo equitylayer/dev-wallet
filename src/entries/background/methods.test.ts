@@ -92,6 +92,7 @@ describe('opensSidebar', () => {
     expect(opensSidebar('wallet_requestPermissions', {}, connected)).toBe(true)
     expect(opensSidebar('eth_requestAccounts', {}, connected)).toBe(true)
     expect(opensSidebar('wallet_showCallsStatus', {}, connected)).toBe(true)
+    expect(opensSidebar('wallet_switchEthereumChain', {}, connected)).toBe(true)
     expect(opensSidebar('eth_sendTransaction', {}, connected)).toBe(true)
     expect(opensSidebar('personal_sign', {}, connected)).toBe(true)
   })

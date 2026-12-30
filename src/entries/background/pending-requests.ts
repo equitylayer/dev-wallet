@@ -50,19 +50,29 @@ export type Batcher = (request: PendingRequest) => Promise<Joined>
  * Shows the request to the user and waits for their decision. With `batch`,
  * "Add to batch" is a decision too; without it, it is refused and the request
  * stays pending.
+ *
+ * `rpcUrl` is the network the request runs on. The approval previews on the
+ * active one, so a send or signature whose network is no longer active is
+ * closed unseen: the user would approve what one chain shows, for another.
  */
 export function requestUserDecision(
     request: PendingRequest,
+    options: { rpcUrl: string },
 ): Promise<PlainDecision>
 export function requestUserDecision(
     request: PendingRequest,
-    options: { batch: Batcher },
+    options: { rpcUrl: string; batch: Batcher },
 ): Promise<Decision>
 export async function requestUserDecision(
     request: PendingRequest,
-    options: { batch?: Batcher } = {},
+    { rpcUrl, batch }: { rpcUrl: string; batch?: Batcher },
 ): Promise<Decision> {
-  const decision = waitForDecision(request, options.batch)
+  if (
+    closesOnNetworkChange(request.method) &&
+    rpcUrl !== networkStore.getState().network.rpcUrl
+  )
+    return { status: 'network-changed' }
+  const decision = waitForDecision(request, batch)
   await addPendingRequest(request)
   return decision
 }

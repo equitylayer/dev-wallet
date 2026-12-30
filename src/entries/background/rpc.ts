@@ -18,6 +18,7 @@ import { withFrom } from '~/smart/transaction-call'
 import type { RpcRequest, RpcResponse } from '~/types/rpc'
 import { defaultAccount } from '~/utils/accounts'
 import { senderHost } from '~/utils/host'
+import { networkOnChain } from '~/utils/networks'
 import {
   accountStore,
   networkStore,
@@ -194,7 +195,10 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         origin: fromWallet ? DEVWALLET_ORIGIN : host || meta.sender.url || '',
         ask: needsApproval
             ? (pending, options) =>
-                requestUserDecision({ ...pending, sender: meta.sender }, options)
+                requestUserDecision(
+                    { ...pending, sender: meta.sender },
+                    { ...options, rpcUrl },
+                )
             : undefined,
       })
       const response =
@@ -212,10 +216,10 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
     }
 
     if (needsApproval) {
-      const decision = await requestUserDecision({
-        ...request,
-        sender: meta.sender,
-      })
+      const decision = await requestUserDecision(
+        { ...request, sender: meta.sender },
+        { rpcUrl },
+      )
       if (decision.status !== 'approved')
         return declinedResponse(request, decision.status)
 
@@ -274,12 +278,15 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         if (!bypassConnectAuth) {
           // The approval screen renders connection requests by method, so a
           // permissions request is shown as the connection it amounts to.
-          const decision = await requestUserDecision({
-            ...request,
-            method: 'eth_requestAccounts',
-            params: undefined,
-            sender: meta.sender,
-          })
+          const decision = await requestUserDecision(
+            {
+              ...request,
+              method: 'eth_requestAccounts',
+              params: undefined,
+              sender: meta.sender,
+            },
+            { rpcUrl },
+          )
           if (decision.status !== 'approved')
             return { declined: declinedResponse(request, decision.status) }
         }
@@ -314,18 +321,40 @@ export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
         const chainId = Number(BigInt(chainIdHex))
         if (!Number.isSafeInteger(chainId))
           return errorResponse(request, -32602, 'Invalid chainId: out of range')
-        const { network, networks, switchNetwork } = networkStore.getState()
+        const switched = {
+          id: request.id,
+          jsonrpc: '2.0',
+          result: null,
+        } as RpcResponse
+        const unrecognized = () =>
+          errorResponse(
+            request,
+            SwitchChainError.code,
+            `Unrecognized chain ID "${chainIdHex}".`,
+          )
 
         // Already on this chain: nothing to do.
-        if (network.chainId === chainId)
-          return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
+        const before = networkStore.getState()
+        if (before.network.chainId === chainId) return switched
+        if (!networkOnChain(before.networks, chainId)) return unrecognized()
 
-        const target = networks.find((x) => x.chainId === chainId)
-        if (!target)
-          return errorResponse(request, SwitchChainError.code, `Unrecognized chain ID "${chainIdHex}".`)
+        // The network is every site's and the wallet's own, so the user is
+        // always asked: no setting bypasses it.
+        const decision = await requestUserDecision(
+          { ...request, sender: meta.sender },
+          { rpcUrl },
+        )
+        if (decision.status !== 'approved')
+          return declinedResponse(request, decision.status)
+
+        // The networks may have changed meanwhile; the approval follows them.
+        const { network, networks, switchNetwork } = networkStore.getState()
+        if (network.chainId === chainId) return switched
+        const target = networkOnChain(networks, chainId)
+        if (!target) return unrecognized()
 
         switchNetwork(target.rpcUrl)
-        return { id: request.id, jsonrpc: '2.0', result: null } as RpcResponse
+        return switched
       }
 
       if (request.method === 'wallet_requestPermissions') {
