@@ -1,7 +1,6 @@
 import { defineConfig } from 'vite'
-import tsconfigPaths from 'vite-tsconfig-paths'
 
-import { outDir } from './vite.config'
+import { outDir } from './vite.config.ts'
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -9,7 +8,7 @@ export default defineConfig({
     emptyOutDir: false,
     modulePreload: false,
     outDir,
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         inpage: 'src/entries/inpage/index.ts',
       },
@@ -29,5 +28,5 @@ export default defineConfig({
       ],
     },
   },
-  plugins: [tsconfigPaths()],
+  resolve: { tsconfigPaths: true },
 })

@@ -7,7 +7,7 @@ export default defineConfig({
     lib: {
       formats: ['iife'],
       name: 'theme',
-      entry: [join(__dirname, './utils/initializeTheme.critical.ts')],
+      entry: [join(import.meta.dirname, './utils/initializeTheme.critical.ts')],
     },
     copyPublicDir: false,
     minify: true,

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@samrum/vite-plugin-web-extension/dist/index.cjs b/node_modules/@samrum/vite-plugin-web-extension/dist/index.cjs
-index b3007a2..69ef681 100644
+index 67dfcdf..b8c8e68 100644
 --- a/node_modules/@samrum/vite-plugin-web-extension/dist/index.cjs
 +++ b/node_modules/@samrum/vite-plugin-web-extension/dist/index.cjs
 @@ -156,7 +156,7 @@ class DevBuilder {
@@ -11,8 +11,25 @@ index b3007a2..69ef681 100644
      const publicDir = path__default.resolve(
        process.cwd(),
        this.viteConfig.root,
+@@ -575,10 +575,15 @@ class ManifestParser {
+     return parseResult;
+   }
+   parseOutputAsset(type, inputFileName, outputAsset, result, bundle) {
+-    delete bundle[outputAsset.fileName];
+     const fileName = `${getOutputFileName(
+       inputFileName
+     )}.${this.getAdditionalInputTypeFileExtension(type)}`;
++    // Vite 8 (Rolldown) drops a file that is deleted and emitted again under
++    // the same name, so an HTML page that is already in place stays there.
++    if (outputAsset.fileName === fileName) {
++      return { fileName, webAccessibleFiles: /* @__PURE__ */ new Set() };
++    }
++    delete bundle[outputAsset.fileName];
+     result.emitFiles.push({
+       type: "asset",
+       fileName,
 diff --git a/node_modules/@samrum/vite-plugin-web-extension/dist/index.mjs b/node_modules/@samrum/vite-plugin-web-extension/dist/index.mjs
-index dc8132c..0f57806 100644
+index f5b09f9..71c9291 100644
 --- a/node_modules/@samrum/vite-plugin-web-extension/dist/index.mjs
 +++ b/node_modules/@samrum/vite-plugin-web-extension/dist/index.mjs
 @@ -147,7 +147,7 @@ class DevBuilder {
@@ -24,3 +41,20 @@ index dc8132c..0f57806 100644
      const publicDir = path.resolve(
        process.cwd(),
        this.viteConfig.root,
+@@ -566,10 +566,15 @@ class ManifestParser {
+     return parseResult;
+   }
+   parseOutputAsset(type, inputFileName, outputAsset, result, bundle) {
+-    delete bundle[outputAsset.fileName];
+     const fileName = `${getOutputFileName(
+       inputFileName
+     )}.${this.getAdditionalInputTypeFileExtension(type)}`;
++    // Vite 8 (Rolldown) drops a file that is deleted and emitted again under
++    // the same name, so an HTML page that is already in place stays there.
++    if (outputAsset.fileName === fileName) {
++      return { fileName, webAccessibleFiles: /* @__PURE__ */ new Set() };
++    }
++    delete bundle[outputAsset.fileName];
+     result.emitFiles.push({
+       type: "asset",
+       fileName,
