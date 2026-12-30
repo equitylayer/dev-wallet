@@ -6,7 +6,7 @@ import {
   UnsupportedProviderMethodError,
 } from '~/errors'
 import { type Messenger, getMessenger } from '~/messengers'
-import { chainChangedEvent, connectEvent } from '~/messengers/page-events'
+import { connectEvent } from '~/messengers/page-events'
 import { sendPageEvent } from '~/messengers/sendPageEvent'
 import type { Schema } from '~/messengers/schema'
 import { isPageSender } from '~/messengers/transports/guards'
@@ -72,19 +72,6 @@ function nextRequestId(): number {
 }
 
 export function setupRpcHandler({ messenger }: { messenger: Messenger }) {
-  // `chainChanged` comes from the background, so a dApp hears of a switch
-  // even while the side panel is closed. Compared by chain id, not rpcUrl:
-  // two networks can share one.
-  networkStore.subscribe((state, prev) => {
-    if (state.network.chainId === prev.network.chainId) return
-    void sendPageEvent(
-      chainChangedEvent(
-        numberToHex(state.network.chainId),
-        sessionsStore.getState().sessions,
-      ),
-    )
-  })
-
   // Only extension pages may use the wallet channel: what comes on it comes
   // from DevWallet's own screens.
   const fromWallet = messenger.connection === 'background:wallet'
